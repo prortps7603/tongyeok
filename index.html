@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#8f1d22">
+<title>준수 통역기</title>
+<style>
+/* VOICE: 현장용 도구 — 크고 단순하게, 밖에서도 잘 보이게
+   IDEA: 마주 앉은 두 사람의 대화창. 위는 Thi(베트남어), 아래는 나(한국어)
+   PICTURE: 두 개의 큰 대화 패널과 큰 마이크 버튼
+   COLOUR/TYPE: 베트남 붉은색 + 노란 별색 / 흰 바탕 + 파랑, Noto Sans KR
+   LAYOUT: 세로 전체 화면, 위 패널 · 상태줄 · 아래 패널 · 입력줄 */
+:root{color-scheme:light dark;--red:#8f1d22;--yel:#ffcd00;--bg:light-dark(#f4f5f7,#121418);--card:light-dark(#fff,#1c1f25);--ink:light-dark(#15171a,#eef0f3);--mut:light-dark(#5d6470,#9aa3ae);--blue:#0a5cff;--line:light-dark(#dde1e6,#2c3038)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans KR",system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+button,select,input{font:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 14px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+header{display:flex;gap:8px;align-items:center;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:var(--card);border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ears{font-size:12px;color:var(--mut);display:block;font-weight:400}
+.hbtn{background:var(--bg);color:var(--ink);font-size:14px;border:1px solid var(--line)}
+.pane{flex:1 1 0;display:flex;flex-direction:column;overflow:hidden}
+.pane .log{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.ph{display:flex;align-items:center;gap:10px;padding:8px 12px}
+.ph .who{flex:1;font-weight:700;font-size:15px}
+.ph .who small{display:block;font-weight:400;font-size:12px;opacity:.8}
+#thi{background:var(--red);color:#fff}
+#thi.flip{transform:rotate(180deg)}
+#thi .b{background:rgba(255,255,255,.12)}
+#thi .b.own{background:rgba(255,205,0,.18)}
+#me .b{background:var(--card);border:1px solid var(--line)}
+#me .b.own{background:light-dark(#e6efff,#1a2a4a);border-color:transparent}
+.b{max-width:88%;padding:8px 12px;border-radius:14px;align-self:flex-start}
+.b.own{align-self:flex-end}
+.b .t{font-size:19px;line-height:1.4;word-break:keep-all;overflow-wrap:anywhere}
+.b .o{font-size:13px;opacity:.75;margin-top:2px;overflow-wrap:anywhere}
+.b .row{display:flex;gap:6px;margin-top:4px}
+.b .row button{min-height:32px;font-size:12px;padding:0 10px;background:rgba(127,127,127,.18);color:inherit}
+.b.live .t{opacity:.6;font-style:italic}
+.mic{width:64px;height:64px;border-radius:50%;flex:none;display:grid;place-items:center;padding:0}
+.mic svg{width:28px;height:28px}
+#micVi{background:var(--yel);color:#3a2a00}
+#micKo{background:var(--blue);color:#fff}
+.mic.on{animation:pulse 1s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.7)}100%{box-shadow:0 0 0 18px rgba(255,255,255,0)}}
+@media (prefers-reduced-motion:reduce){.mic.on{animation:none;outline:4px solid #fff}}
+#status{padding:6px 12px;font-size:13px;background:var(--ink);color:var(--bg);min-height:30px;display:flex;align-items:center;gap:8px}
+#status.err{background:#c62828;color:#fff}
+#typebar{display:flex;gap:6px;padding:8px 10px;background:var(--card);border-top:1px solid var(--line)}
+#typebar select{flex:none;width:96px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:14px;padding:0 6px}
+#typebar input{flex:1;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:16px;padding:0 10px;min-height:44px}
+#typebar button{background:var(--ink);color:var(--bg)}
+.empty{opacity:.65;font-size:14px;margin:auto;text-align:center;padding:0 20px}
+dialog{border:0;border-radius:16px;padding:0;width:min(520px,94vw);max-height:90dvh;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+.dlg{padding:18px;display:grid;gap:12px;overflow-y:auto;max-height:90dvh}
+.dlg h2{margin:0;font-size:20px}
+.dlg label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.dlg label small{font-weight:400;color:var(--mut)}
+.dlg input,.dlg select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;font-size:16px}
+.dlg .chk{display:flex;align-items:center;gap:10px;font-weight:600}
+.dlg .chk input{width:22px;height:22px;min-height:0}
+.dlg .btns{display:flex;gap:8px;flex-wrap:wrap}
+.dlg .btns button{flex:1;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.dlg .btns .pri{background:var(--blue);color:#fff;border:0}
+#testOut{font-size:13px;color:var(--mut);white-space:pre-wrap;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>준수 통역기<span class="ears" id="ears">왼쪽 귀: 준수 · 오른쪽 귀: Thi</span></h1>
+  <button class="hbtn" id="earTest" type="button">귀 테스트</button>
+  <button class="hbtn" id="stopBtn" type="button">멈춤</button>
+  <button class="hbtn" id="setBtn" type="button">설정</button>
+</header>
+
+<section class="pane" id="thi">
+  <div class="ph">
+    <button class="mic" id="micVi" type="button" aria-label="Thi nói tiếng Việt"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg></button>
+    <div class="who"><span id="nmOther">Thi</span> · Tiếng Việt<small>Bấm nút vàng rồi nói</small></div>
+  </div>
+  <div class="log" id="logVi"><p class="empty">Bấm nút vàng và nói tiếng Việt. Bản dịch sẽ phát vào tai phải.</p></div>
+</section>
+
+<div id="status" role="status">준비 중…</div>
+
+<section class="pane" id="me">
+  <div class="log" id="logKo"><p class="empty">파란 버튼을 누르고 한국어로 말하세요. 번역된 베트남어가 오른쪽 이어폰(Thi)으로 나가요.</p></div>
+  <div class="ph">
+    <div class="who"><span id="nmMe">준수</span> · 한국어<small>파란 버튼을 누르고 말하기</small></div>
+    <button class="mic" id="micKo" type="button" aria-label="한국어로 말하기"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg></button>
+  </div>
+</section>
+
+<form id="typebar" autocomplete="off">
+  <select id="tdir" aria-label="입력 방향"><option value="me">나→VI</option><option value="other">Thi→KO</option></select>
+  <input id="tin" placeholder="시끄러우면 글자로 입력" aria-label="직접 입력">
+  <button type="submit">보내기</button>
+</form>
+
+<dialog id="dlg">
+  <form class="dlg" method="dialog" id="setForm">
+    <h2>설정</h2>
+    <label>Gemini API 키<small>이 폰 브라우저에만 저장돼요. 다른 사람에게 보여주지 마세요.</small><input id="sKey" type="password" autocomplete="off"></label>
+    <label>음성 방식
+      <select id="sMode">
+        <option value="gemini">Gemini 음성 — 왼쪽·오른쪽 귀 분리 (유료 키 필요)</option>
+        <option value="system">폰 기본 음성 — 무료, 양쪽 귀로 같이 나옴</option>
+      </select></label>
+    <div class="two">
+      <label>내 이름<input id="sMe"></label>
+      <label>상대 이름<input id="sOther"></label>
+    </div>
+    <div class="two">
+      <label>Thi가 듣는 목소리<small>내 말을 읽는 목소리</small><input id="sVoiceVi"></label>
+      <label>내가 듣는 목소리<small>Thi 말을 읽는 목소리</small><input id="sVoiceKo"></label>
+    </div>
+    <div class="two">
+      <label>번역 모델<input id="sModel"></label>
+      <label>음성 모델<input id="sTts"></label>
+    </div>
+    <label>재생 전 대기(밀리초)<small>번역 음성 앞부분이 잘리면 늘리세요 (예: 1000)</small><input id="sDelay" type="number" min="0" max="3000" step="100"></label>
+    <label class="chk"><input type="checkbox" id="sSwap">왼쪽·오른쪽 바꾸기</label>
+    <label class="chk"><input type="checkbox" id="sFlip">Thi 화면 뒤집기 (마주 앉을 때)</label>
+    <label class="chk"><input type="checkbox" id="sCtx" checked>최근 대화 문맥을 번역에 참고</label>
+    <div class="btns">
+      <button type="button" id="testBtn">연결 테스트</button>
+      <button type="button" id="clearBtn">대화 지우기</button>
+      <button class="pri" value="ok">저장</button>
+    </div>
+    <div id="testOut"></div>
+  </form>
+</dialog>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const DEF = {key:'', mode:'gemini', model:'gemini-3.8-flash', tts:'gemini-3.8-flash-tts', voiceVi:'Charon', voiceKo:'Kore', me:'준수', other:'Thi', delay:700, swap:false, flip:false, ctx:true};
+let S = {...DEF};
+try { S = {...DEF, ...JSON.parse(localStorage.getItem('jsInterp') || '{}')}; } catch (e) {}
+const save = () => { try { localStorage.setItem('jsInterp', JSON.stringify(S)); } catch (e) {} };
+
+const turns = [];
+let actx = null, curSrc = null, playChain = Promise.resolve(), rec = null, wake = null;
+
+function status(t, err) { const el = $('#status'); el.textContent = t; el.classList.toggle('err', !!err); }
+function ac() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+async function keepAwake() { try { if (!wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } } catch (e) {} }
+const panOf = ear => { const p = ear === 'L' ? -1 : 1; return S.swap ? -p : p; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function applyUI() {
+  $('#nmMe').textContent = S.me; $('#nmOther').textContent = S.other;
+  const l = S.swap ? S.other : S.me, r = S.swap ? S.me : S.other;
+  $('#ears').textContent = `왼쪽 귀: ${l} · 오른쪽 귀: ${r}` + (S.mode === 'system' ? ' (기본 음성: 양쪽)' : '');
+  $('#thi').classList.toggle('flip', !!S.flip);
+  document.title = `${S.me} 통역기`;
+}
+
+/* ---------- 소리 재생 ---------- */
+function stopAudio() {
+  try { if (curSrc) curSrc.stop(); } catch (e) {}
+  curSrc = null;
+  try { speechSynthesis.cancel(); } catch (e) {}
+  playChain = Promise.resolve();
+}
+function playBuf(buf, ear) {
+  return new Promise(res => {
+    const c = ac(), src = c.createBufferSource(), pn = c.createStereoPanner();
+    src.buffer = buf; pn.pan.value = panOf(ear);
+    src.connect(pn).connect(c.destination);
+    src.onended = () => { if (curSrc === src) curSrc = null; res(); };
+    curSrc = src; src.start();
+  });
+}
+function beep(ear, freq) {
+  const c = ac(), o = c.createOscillator(), g = c.createGain(), pn = c.createStereoPanner();
+  o.frequency.value = freq; pn.pan.value = panOf(ear);
+  g.gain.setValueAtTime(0.0001, c.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.4, c.currentTime + 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.6);
+  o.connect(g).connect(pn).connect(c.destination); o.start(); o.stop(c.currentTime + 0.65);
+}
+function sysSpeak(text, lang) {
+  return new Promise(res => {
+    if (!('speechSynthesis' in window)) return res();
+    const u = new SpeechSynthesisUtterance(text); u.lang = lang;
+    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.replace('_', '-').startsWith(lang.slice(0, 2)));
+    if (v) u.voice = v;
+    u.onend = res; u.onerror = res; speechSynthesis.speak(u);
+  });
+}
+function b64ToBuf(b64, mime) {
+  const bin = atob(b64);
+  const m = /rate=(\d+)/.exec(mime || '');
+  if (/L16|pcm/i.test(mime || '') || !mime) {
+    const rate = m ? +m[1] : 24000, n = bin.length >> 1;
+    const buf = ac().createBuffer(1, n, rate), ch = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v >= 32768) v -= 65536; ch[i] = v / 32768; }
+    return Promise.resolve(buf);
+  }
+  const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return ac().decodeAudioData(u8.buffer);
+}
+
+/* ---------- Gemini ---------- */
+async function gemini(model, body) {
+  if (!S.key) { const e = new Error('설정에서 Gemini API 키를 넣어 주세요'); e.nokey = true; throw e; }
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': S.key}, body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+  return j;
+}
+function sysPrompt(dir) {
+  const base = `너는 한국인 남성 ${S.me}(42세)와 베트남 여성 ${S.other}(30살, 남부 나트랑 출신)가 얼굴을 마주 보고 나누는 대화를 통역한다. 둘은 서로 호감이 있는 가까운 사이라 다정하게 말하지만, 미래를 약속한 연인 관계는 아니다. 입력은 음성 인식 결과라 잘못 들린 단어나 띄어쓰기 오류가 있을 수 있으니 문맥상 가장 자연스러운 뜻으로 옮겨라. 감정의 강도는 원문 그대로 유지하고, 원문에 없는 약속·고백·이모티콘·설명을 덧붙이지 마라. 결과는 소리 내어 읽힐 문장이므로 말하기 좋은 구어체로 쓴다. 출력은 번역문 한 줄만. 따옴표, 발음 표기, 설명은 절대 붙이지 마라.`;
+  return dir === 'ko2vi'
+    ? base + `\n방향: 한국어 → 베트남어. 실제 남부 베트남 사람이 말로 하는 자연스러운 표현을 쓴다. 호칭은 ${S.me}=anh, ${S.other}=em으로 고정. 다정한 어감은 nha, nhé, á, đó 같은 끝말로 살린다. 보고 싶다=nhớ, 좋아한다=thích/thương, 사랑한다=yêu.`
+    : base + `\n방향: 베트남어 → 한국어. 줄임말·teencode·성조 없이 쓴 말도 원래 뜻으로 이해한다. ${S.other}가 ${S.me}에게 하는 말이므로 anh은 '오빠'처럼 자연스럽게 옮기고, 다정하고 부드러운 반말체 한국어로 쓴다.`;
+}
+async function translate(text, dir) {
+  let user = text;
+  if (S.ctx) {
+    const hist = turns.filter(t => t.ko && t.vi).slice(-6).map(t => `${t.who === 'me' ? S.me : S.other}: ${t.who === 'me' ? t.ko : t.vi}`).join('\n');
+    if (hist) user = `[최근 대화 — 참고만, 번역하지 말 것]\n${hist}\n\n[지금 번역할 말]\n${text}`;
+  }
+  const body = {systemInstruction: {parts: [{text: sysPrompt(dir)}]}, contents: [{role: 'user', parts: [{text: user}]}], generationConfig: {temperature: 0.3, thinkingConfig: {thinkingLevel: 'minimal'}}};
+  let j;
+  try { j = await gemini(S.model, body); }
+  catch (e) { if (e.status === 400) { delete body.generationConfig.thinkingConfig; j = await gemini(S.model, body); } else throw e; }
+  const out = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [])
+    .filter(p => !p.thought).map(p => p.text || '').join('').trim().replace(/^["“'「]+|["”'」]+$/g, '');
+  if (!out) throw new Error('번역 결과가 비어 있어요');
+  return out;
+}
+async function ttsBuf(text, voice) {
+  const body = {contents: [{role: 'user', parts: [{text}]}], generationConfig: {responseModalities: ['AUDIO'], speechConfig: {voiceConfig: {prebuiltVoiceConfig: {voiceName: voice}}}}};
+  const j = await gemini(S.tts, body);
+  const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+  const p = parts.find(p => p.inlineData);
+  if (!p) throw new Error('음성 데이터가 오지 않았어요');
+  return b64ToBuf(p.inlineData.data, p.inlineData.mimeType);
+}
+
+/* ---------- 말하기(번역 음성 재생) ---------- */
+// 내 말(ko) → 베트남어 음성 → Thi 귀(R) / Thi 말(vi) → 한국어 음성 → 내 귀(L)
+function speakTurn(t, replay) {
+  const toVi = t.who === 'me';
+  const text = toVi ? t.vi : t.ko, ear = toVi ? 'R' : 'L', lang = toVi ? 'vi-VN' : 'ko-KR';
+  if (!text) return;
+  playChain = playChain.then(async () => {
+    if (!replay && S.delay) await sleep(+S.delay);
+    if (S.mode === 'system') return sysSpeak(text, lang);
+    try {
+      if (!t.buf) { status('음성 만드는 중…'); t.buf = await ttsBuf(text, toVi ? S.voiceVi : S.voiceKo); }
+      status(toVi ? `오른쪽 귀(${S.other})로 재생 중` : `왼쪽 귀(${S.me})로 재생 중`);
+      await playBuf(t.buf, ear);
+      status('대기 중 — 버튼을 누르고 말하세요');
+    } catch (e) {
+      status('Gemini 음성 실패 → 폰 기본 음성(양쪽 귀)으로 대신 재생: ' + e.message, true);
+      await sysSpeak(text, lang);
+    }
+  }).catch(() => {});
+}
+
+/* ---------- 화면 그리기 ---------- */
+function bubble(main, sub, own, onReplay, live) {
+  const d = document.createElement('div'); d.className = 'b' + (own ? ' own' : '') + (live ? ' live' : '');
+  const t = document.createElement('div'); t.className = 't'; t.textContent = main; d.appendChild(t);
+  if (sub) { const o = document.createElement('div'); o.className = 'o'; o.textContent = sub; d.appendChild(o); }
+  if (onReplay) {
+    const row = document.createElement('div'); row.className = 'row';
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = live ? '' : '다시 듣기'; b.onclick = onReplay;
+    row.appendChild(b);
+    if (sub) { const c = document.createElement('button'); c.type = 'button'; c.textContent = '복사'; c.onclick = () => navigator.clipboard && navigator.clipboard.writeText(sub).then(() => status('복사했어요')).catch(() => {}); row.appendChild(c); }
+    d.appendChild(row);
+  }
+  return d;
+}
+let liveWho = null, liveText = '';
+function render() {
+  const ko = $('#logKo'), vi = $('#logVi');
+  ko.textContent = ''; vi.textContent = '';
+  if (!turns.length && !liveWho) {
+    ko.innerHTML = '<p class="empty">파란 버튼을 누르고 한국어로 말하세요. 번역된 베트남어가 오른쪽 이어폰(Thi)으로 나가요.</p>';
+    vi.innerHTML = '<p class="empty">Bấm nút vàng và nói tiếng Việt. Bản dịch sẽ phát vào tai phải.</p>';
+    return;
+  }
+  for (const t of turns) {
+    const mine = t.who === 'me';
+    // 내 화면: 한국어 크게, 베트남어 작게
+    ko.appendChild(bubble(t.ko || '번역 중…', t.vi || '', mine, mine ? () => speakTurn(t, true) : () => speakTurn(t, true)));
+    // Thi 화면: 베트남어만
+    vi.appendChild(bubble(t.vi || 'Đang dịch…', '', !mine, null));
+  }
+  if (liveWho) {
+    const tx = liveText || (liveWho === 'me' ? '듣는 중…' : 'Đang nghe…');
+    (liveWho === 'me' ? ko : vi).appendChild(bubble(tx, '', liveWho === 'me' ? true : true, null, true));
+  }
+  ko.scrollTop = ko.scrollHeight; vi.scrollTop = vi.scrollHeight;
+}
+
+/* ---------- 한 번의 발화 처리 ---------- */
+async function handle(who, text) {
+  const t = {who, ko: who === 'me' ? text : '', vi: who === 'other' ? text : '', buf: null};
+  turns.push(t); render();
+  status('번역 중…');
+  try {
+    const out = await translate(text, who === 'me' ? 'ko2vi' : 'vi2ko');
+    if (who === 'me') t.vi = out; else t.ko = out;
+    render();
+    speakTurn(t);
+  } catch (e) {
+    if (who === 'me') t.vi = '(번역 실패)'; else t.ko = '(번역 실패)';
+    render();
+    status('번역 실패: ' + e.message, true);
+    if (e.nokey) openSettings();
+  }
+}
+
+/* ---------- 음성 인식 ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function setMic(who, on) { $(who === 'me' ? '#micKo' : '#micVi').classList.toggle('on', on); }
+function listen(who) {
+  ac(); keepAwake();
+  if (!SR) { status('이 브라우저는 음성 인식이 안 돼요. 안드로이드 크롬으로 열어 주세요.', true); return; }
+  if (rec) { const same = rec._who === who; rec.stop(); if (same) return; }
+  stopAudio();
+  const r = new SR(); rec = r; r._who = who;
+  r.lang = who === 'me' ? 'ko-KR' : 'vi-VN';
+  r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+  let fin = '', interim = '';
+  r.onresult = e => {
+    interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) fin += x[0].transcript; else interim += x[0].transcript; }
+    liveText = (fin + interim).trim(); render();
+  };
+  r.onerror = e => {
+    const m = {'not-allowed': '마이크 권한이 꺼져 있어요. 주소창 왼쪽 자물쇠 → 권한 → 마이크 허용', 'no-speech': '말소리를 못 들었어요. 다시 눌러 주세요', 'network': '인터넷 연결을 확인해 주세요', 'audio-capture': '마이크를 찾지 못했어요', 'language-not-supported': '이 언어 음성 인식이 지원되지 않아요'}[e.error];
+    if (e.error !== 'aborted') status(m || ('음성 인식 오류: ' + e.error), true);
+  };
+  r.onend = () => {
+    const text = (fin || interim).trim();
+    if (rec === r) rec = null;
+    setMic(who, false); liveWho = null; liveText = ''; render();
+    if (text) handle(who, text);
+  };
+  liveWho = who; liveText = ''; render();
+  try { r.start(); setMic(who, true); status(who === 'me' ? '듣는 중 — 한국어로 말하세요' : 'Đang nghe — nói tiếng Việt'); }
+  catch (e) { rec = null; liveWho = null; render(); status('음성 인식을 시작하지 못했어요: ' + e.message, true); }
+}
+
+/* ---------- 설정 ---------- */
+const F = {sKey: 'key', sMode: 'mode', sMe: 'me', sOther: 'other', sVoiceVi: 'voiceVi', sVoiceKo: 'voiceKo', sModel: 'model', sTts: 'tts', sDelay: 'delay'};
+function openSettings() {
+  for (const id in F) $('#' + id).value = S[F[id]];
+  $('#sSwap').checked = !!S.swap; $('#sFlip').checked = !!S.flip; $('#sCtx').checked = !!S.ctx;
+  $('#testOut').textContent = '';
+  $('#dlg').showModal();
+}
+function readSettings() {
+  for (const id in F) { const v = $('#' + id).value.trim(); S[F[id]] = id === 'sDelay' ? Math.max(0, +v || 0) : (v || DEF[F[id]]); }
+  if (!$('#sKey').value.trim()) S.key = '';
+  S.swap = $('#sSwap').checked; S.flip = $('#sFlip').checked; S.ctx = $('#sCtx').checked;
+  for (const t of turns) t.buf = null;
+  save(); applyUI();
+}
+
+$('#micKo').addEventListener('click', () => listen('me'));
+$('#micVi').addEventListener('click', () => listen('other'));
+$('#stopBtn').addEventListener('click', () => { stopAudio(); if (rec) rec.abort(); status('멈췄어요'); });
+$('#setBtn').addEventListener('click', openSettings);
+$('#dlg').addEventListener('close', () => { if ($('#dlg').returnValue === 'ok') { readSettings(); status('설정을 저장했어요'); } });
+$('#earTest').addEventListener('click', async () => {
+  ac(); stopAudio();
+  status(`지금 왼쪽 귀 (${S.swap ? S.other : S.me}) 삐—`); beep('L', 660); await sleep(1100);
+  status(`지금 오른쪽 귀 (${S.swap ? S.me : S.other}) 삐—`); beep('R', 990); await sleep(1100);
+  status('반대로 들렸으면 설정 → 왼쪽·오른쪽 바꾸기. 양쪽 다 들렸으면 아래 안내의 "통화" 설정을 확인하세요.');
+});
+$('#testBtn').addEventListener('click', async () => {
+  ac(); readSettings(); const out = $('#testOut');
+  out.textContent = '번역 테스트 중…';
+  try {
+    const vi = await translate('안녕, 오늘 하루 어땠어?', 'ko2vi');
+    out.textContent = '번역 OK: ' + vi + '\n음성 테스트 중…';
+    if (S.mode === 'gemini') { const b = await ttsBuf(vi, S.voiceVi); out.textContent += '\n음성 OK — 오른쪽 귀로 재생'; await playBuf(b, 'R'); }
+    else { await sysSpeak(vi, 'vi-VN'); out.textContent += '\n기본 음성으로 재생했어요'; }
+  } catch (e) { out.textContent += '\n실패: ' + e.message; }
+});
+$('#clearBtn').addEventListener('click', () => { turns.length = 0; render(); $('#testOut').textContent = '대화를 지웠어요'; });
+$('#typebar').addEventListener('submit', e => {
+  e.preventDefault(); ac(); keepAwake();
+  const v = $('#tin').value.trim(); if (!v) return;
+  $('#tin').value = ''; handle($('#tdir').value, v);
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; } });
+if ('speechSynthesis' in window) speechSynthesis.getVoices();
+
+applyUI(); render();
+if (!SR) status('음성 인식이 안 되는 브라우저예요. 안드로이드 크롬으로 열어 주세요.', true);
+else if (!S.key && S.mode === 'gemini') status('처음이면 설정에서 Gemini API 키를 넣어 주세요');
+else status('대기 중 — 버튼을 누르고 말하세요');
+}
+</script>
+</body>
+</html>
