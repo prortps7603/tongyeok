@@ -152,6 +152,8 @@ if ((S.ver || 1) < 2) { S.model = DEF.model; S.delay = DEF.delay; S.endMs = DEF.
 // 모델별 '생각' 최소 단계 — 3.8 Flash·4 Argon·Pro는 minimal이 없어 low를 씀
 const thinkLevel = m => /lite|3\.6-flash|3-flash/.test(m) ? 'minimal' : 'low';
 let noThinkCfg = {};
+const BACKUP = ['gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+let okModel = '', usedModel = '';
 let T = {};
 const sec = ms => (ms / 1000).toFixed(1) + '초';
 
@@ -273,17 +275,30 @@ async function translate(text, dir, onPart) {
     if (hist) user = `[최근 대화 — 참고만, 번역하지 말 것]\n${hist}\n\n[지금 번역할 말]\n${text}`;
   }
   const body = {systemInstruction: {parts: [{text: sysPrompt(dir)}]}, contents: [{role: 'user', parts: [{text: user}]}], generationConfig: {temperature: 0.3}};
-  if (!noThinkCfg[S.model]) body.generationConfig.thinkingConfig = {thinkingLevel: thinkLevel(S.model)};
   const cb = onPart && (s => onPart(clean(s)));
-  let out;
-  try { out = await geminiStream(S.model, body, cb); }
-  catch (e) {
-    if (e.status === 400 && body.generationConfig.thinkingConfig) {
-      noThinkCfg[S.model] = true; // 이 모델은 이 설정을 안 받음 → 다음부터는 처음부터 빼고 보냄
-      delete body.generationConfig.thinkingConfig;
-      out = await geminiStream(S.model, body, cb);
-    } else throw e;
+  // 붐비면(503·429·500) 다음 모델로 자동 전환. 마지막으로 성공한 모델을 먼저 씀
+  const list = [okModel, S.model, ...BACKUP].filter((m, i, a) => m && a.indexOf(m) === i);
+  let out, lastErr;
+  for (const m of list) {
+    const b = JSON.parse(JSON.stringify(body));
+    if (!noThinkCfg[m]) b.generationConfig.thinkingConfig = {thinkingLevel: thinkLevel(m)};
+    try {
+      try { out = await geminiStream(m, b, cb); }
+      catch (e) {
+        if (e.status === 400 && b.generationConfig.thinkingConfig) {
+          noThinkCfg[m] = true; // 이 모델은 이 설정을 안 받음 → 다음부터는 빼고 보냄
+          delete b.generationConfig.thinkingConfig;
+          out = await geminiStream(m, b, cb);
+        } else throw e;
+      }
+      okModel = m; usedModel = m; lastErr = null; break;
+    } catch (e) {
+      lastErr = e;
+      if (e.nokey || !(e.status === 503 || e.status === 429 || e.status === 500 || e.status === 404)) throw e;
+      status(`${m} 붐빔 → 다른 모델로 다시 시도…`);
+    }
   }
+  if (lastErr) throw new Error('모든 모델이 붐벼요. 잠시 뒤 다시 시도하세요 (' + lastErr.message + ')');
   out = clean(out);
   if (!out) throw new Error('번역 결과가 비어 있어요');
   return out;
@@ -375,7 +390,7 @@ async function handle(who, text) {
     if (who === 'me') t.vi = out; else t.ko = out;
     render();
     const now = performance.now();
-    T.msg = `글자 ${sec((first || now) - T.end)} · 번역 완료 ${sec(now - T.end)}`;
+    T.msg = `글자 ${sec((first || now) - T.end)} · 번역 완료 ${sec(now - T.end)}` + (usedModel && usedModel !== S.model ? ` · 대체 모델 ${usedModel}` : '');
     speakTurn(t);
     T.end = 0;
   } catch (e) {
