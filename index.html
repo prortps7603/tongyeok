@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#8f1d22">
+<link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <title>준수 통역기</title>
 <style>
 /* VOICE: 현장용 도구 — 크고 단순하게, 밖에서도 잘 보이게
@@ -124,7 +125,10 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
       <label>번역 모델<input id="sModel"></label>
       <label>음성 모델<input id="sTts"></label>
     </div>
-    <label>재생 전 대기(밀리초)<small>번역 음성 앞부분이 잘리면 늘리세요 (예: 1000)</small><input id="sDelay" type="number" min="0" max="3000" step="100"></label>
+    <div class="two">
+      <label>말 끝 판단(밀리초)<small>짧을수록 빠름. 말이 중간에 끊기면 늘리기 (기본 800)</small><input id="sEnd" type="number" min="0" max="3000" step="100"></label>
+      <label>재생 전 대기(밀리초)<small>Gemini 음성 앞부분이 잘릴 때만 늘리기 (기본 300)</small><input id="sDelay" type="number" min="0" max="3000" step="100"></label>
+    </div>
     <label class="chk"><input type="checkbox" id="sSwap">왼쪽·오른쪽 바꾸기</label>
     <label class="chk"><input type="checkbox" id="sFlip">Thi 화면 뒤집기 (마주 앉을 때)</label>
     <label class="chk"><input type="checkbox" id="sCtx" checked>최근 대화 문맥을 번역에 참고</label>
@@ -140,10 +144,16 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 <script>
 {
 const $ = s => document.querySelector(s);
-const DEF = {key:'', mode:'gemini', model:'gemini-3.8-flash', tts:'gemini-3.8-flash-tts', voiceVi:'Charon', voiceKo:'Kore', me:'준수', other:'Thi', delay:700, swap:false, flip:false, ctx:true};
+const DEF = {ver:2, key:'', mode:'gemini', model:'gemini-3.5-flash-lite', tts:'gemini-3.8-flash-tts', voiceVi:'Charon', voiceKo:'Kore', me:'준수', other:'Thi', delay:300, endMs:800, swap:false, flip:false, ctx:true};
 let S = {...DEF};
 try { S = {...DEF, ...JSON.parse(localStorage.getItem('jsInterp') || '{}')}; } catch (e) {}
 const save = () => { try { localStorage.setItem('jsInterp', JSON.stringify(S)); } catch (e) {} };
+if ((S.ver || 1) < 2) { S.model = DEF.model; S.delay = DEF.delay; S.endMs = DEF.endMs; S.ver = 2; save(); }
+// 모델별 '생각' 최소 단계 — 3.8 Flash·4 Argon·Pro는 minimal이 없어 low를 씀
+const thinkLevel = m => /lite|3\.6-flash|3-flash/.test(m) ? 'minimal' : 'low';
+let noThinkCfg = {};
+let T = {};
+const sec = ms => (ms / 1000).toFixed(1) + '초';
 
 const turns = [];
 let actx = null, curSrc = null, playChain = Promise.resolve(), rec = null, wake = null;
@@ -228,18 +238,53 @@ function sysPrompt(dir) {
     ? base + `\n방향: 한국어 → 베트남어. 실제 남부 베트남 사람이 말로 하는 자연스러운 표현을 쓴다. 호칭은 ${S.me}=anh, ${S.other}=em으로 고정. 다정한 어감은 nha, nhé, á, đó 같은 끝말로 살린다. 보고 싶다=nhớ, 좋아한다=thích/thương, 사랑한다=yêu.`
     : base + `\n방향: 베트남어 → 한국어. 줄임말·teencode·성조 없이 쓴 말도 원래 뜻으로 이해한다. ${S.other}가 ${S.me}에게 하는 말이므로 anh은 '오빠'처럼 자연스럽게 옮기고, 다정하고 부드러운 반말체 한국어로 쓴다.`;
 }
-async function translate(text, dir) {
+// 번역 글자를 만들어지는 대로 받아서(onPart) 화면에 바로 보여줌
+async function geminiStream(model, body, onPart) {
+  if (!S.key) { const e = new Error('설정에서 Gemini API 키를 넣어 주세요'); e.nokey = true; throw e; }
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': S.key}, body: JSON.stringify(body)
+  });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); const e = new Error((j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+  const rd = r.body.getReader(), dec = new TextDecoder();
+  let buf = '', out = '';
+  for (;;) {
+    const {value, done} = await rd.read();
+    if (done) break;
+    buf += dec.decode(value, {stream: true});
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      try {
+        const j = JSON.parse(line.slice(5));
+        const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+        const add = parts.filter(p => !p.thought).map(p => p.text || '').join('');
+        if (add) { out += add; onPart && onPart(out); }
+      } catch (e) {}
+    }
+  }
+  return out;
+}
+const clean = s => s.trim().replace(/^["“'「]+|["”'」]+$/g, '');
+async function translate(text, dir, onPart) {
   let user = text;
   if (S.ctx) {
-    const hist = turns.filter(t => t.ko && t.vi).slice(-6).map(t => `${t.who === 'me' ? S.me : S.other}: ${t.who === 'me' ? t.ko : t.vi}`).join('\n');
+    const hist = turns.filter(t => t.ko && t.vi && t.ko !== '(번역 실패)' && t.vi !== '(번역 실패)').slice(-4).map(t => `${t.who === 'me' ? S.me : S.other}: ${t.who === 'me' ? t.ko : t.vi}`).join('\n');
     if (hist) user = `[최근 대화 — 참고만, 번역하지 말 것]\n${hist}\n\n[지금 번역할 말]\n${text}`;
   }
-  const body = {systemInstruction: {parts: [{text: sysPrompt(dir)}]}, contents: [{role: 'user', parts: [{text: user}]}], generationConfig: {temperature: 0.3, thinkingConfig: {thinkingLevel: 'minimal'}}};
-  let j;
-  try { j = await gemini(S.model, body); }
-  catch (e) { if (e.status === 400) { delete body.generationConfig.thinkingConfig; j = await gemini(S.model, body); } else throw e; }
-  const out = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [])
-    .filter(p => !p.thought).map(p => p.text || '').join('').trim().replace(/^["“'「]+|["”'」]+$/g, '');
+  const body = {systemInstruction: {parts: [{text: sysPrompt(dir)}]}, contents: [{role: 'user', parts: [{text: user}]}], generationConfig: {temperature: 0.3}};
+  if (!noThinkCfg[S.model]) body.generationConfig.thinkingConfig = {thinkingLevel: thinkLevel(S.model)};
+  const cb = onPart && (s => onPart(clean(s)));
+  let out;
+  try { out = await geminiStream(S.model, body, cb); }
+  catch (e) {
+    if (e.status === 400 && body.generationConfig.thinkingConfig) {
+      noThinkCfg[S.model] = true; // 이 모델은 이 설정을 안 받음 → 다음부터는 처음부터 빼고 보냄
+      delete body.generationConfig.thinkingConfig;
+      out = await geminiStream(S.model, body, cb);
+    } else throw e;
+  }
+  out = clean(out);
   if (!out) throw new Error('번역 결과가 비어 있어요');
   return out;
 }
@@ -258,14 +303,18 @@ function speakTurn(t, replay) {
   const toVi = t.who === 'me';
   const text = toVi ? t.vi : t.ko, ear = toVi ? 'R' : 'L', lang = toVi ? 'vi-VN' : 'ko-KR';
   if (!text) return;
+  const t0 = replay ? 0 : T.end, msg = replay ? '' : (T.msg || '');
+  const timing = () => !t0 ? '' : ` · 소리 시작 ${sec(performance.now() - t0)}`;
   playChain = playChain.then(async () => {
-    if (!replay && S.delay) await sleep(+S.delay);
-    if (S.mode === 'system') return sysSpeak(text, lang);
+    if (S.mode === 'system') {
+      if (!replay) status(msg + timing());
+      return sysSpeak(text, lang);
+    }
     try {
-      if (!t.buf) { status('음성 만드는 중…'); t.buf = await ttsBuf(text, toVi ? S.voiceVi : S.voiceKo); }
-      status(toVi ? `오른쪽 귀(${S.other})로 재생 중` : `왼쪽 귀(${S.me})로 재생 중`);
+      if (!t.buf) { status(msg + ' · 음성 만드는 중…'); t.buf = await ttsBuf(text, toVi ? S.voiceVi : S.voiceKo); }
+      if (!replay && S.delay) await sleep(+S.delay);
+      status((replay ? '' : msg + timing() + ' · ') + (toVi ? `오른쪽 귀(${S.other})` : `왼쪽 귀(${S.me})`));
       await playBuf(t.buf, ear);
-      status('대기 중 — 버튼을 누르고 말하세요');
     } catch (e) {
       status('Gemini 음성 실패 → 폰 기본 음성(양쪽 귀)으로 대신 재생: ' + e.message, true);
       await sysSpeak(text, lang);
@@ -314,15 +363,24 @@ function render() {
 async function handle(who, text) {
   const t = {who, ko: who === 'me' ? text : '', vi: who === 'other' ? text : '', buf: null};
   turns.push(t); render();
+  if (!T.end) T.end = performance.now();
   status('번역 중…');
   try {
-    const out = await translate(text, who === 'me' ? 'ko2vi' : 'vi2ko');
+    let first = 0;
+    const out = await translate(text, who === 'me' ? 'ko2vi' : 'vi2ko', part => {
+      if (!first) first = performance.now();
+      if (who === 'me') t.vi = part; else t.ko = part;
+      render();
+    });
     if (who === 'me') t.vi = out; else t.ko = out;
     render();
+    const now = performance.now();
+    T.msg = `글자 ${sec((first || now) - T.end)} · 번역 완료 ${sec(now - T.end)}`;
     speakTurn(t);
+    T.end = 0;
   } catch (e) {
     if (who === 'me') t.vi = '(번역 실패)'; else t.ko = '(번역 실패)';
-    render();
+    render(); T.end = 0;
     status('번역 실패: ' + e.message, true);
     if (e.nokey) openSettings();
   }
@@ -334,23 +392,28 @@ function setMic(who, on) { $(who === 'me' ? '#micKo' : '#micVi').classList.toggl
 function listen(who) {
   ac(); keepAwake();
   if (!SR) { status('이 브라우저는 음성 인식이 안 돼요. 안드로이드 크롬으로 열어 주세요.', true); return; }
-  if (rec) { const same = rec._who === who; rec.stop(); if (same) return; }
+  if (rec) { const same = rec._who === who; T.end = performance.now(); rec.stop(); if (same) return; }
+  T.end = 0;
   stopAudio();
   const r = new SR(); rec = r; r._who = who;
   r.lang = who === 'me' ? 'ko-KR' : 'vi-VN';
   r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
-  let fin = '', interim = '';
+  let fin = '', interim = '', quiet = null;
   r.onresult = e => {
     interim = '';
     for (let i = e.resultIndex; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) fin += x[0].transcript; else interim += x[0].transcript; }
     liveText = (fin + interim).trim(); render();
+    // 말이 멈추고 endMs 동안 새 글자가 없으면 크롬을 기다리지 않고 바로 끝냄
+    clearTimeout(quiet);
+    if (+S.endMs > 0) quiet = setTimeout(() => { if (rec === r) { T.end = performance.now(); r.stop(); } }, +S.endMs);
   };
   r.onerror = e => {
     const m = {'not-allowed': '마이크 권한이 꺼져 있어요. 주소창 왼쪽 자물쇠 → 권한 → 마이크 허용', 'no-speech': '말소리를 못 들었어요. 다시 눌러 주세요', 'network': '인터넷 연결을 확인해 주세요', 'audio-capture': '마이크를 찾지 못했어요', 'language-not-supported': '이 언어 음성 인식이 지원되지 않아요'}[e.error];
     if (e.error !== 'aborted') status(m || ('음성 인식 오류: ' + e.error), true);
   };
   r.onend = () => {
-    const text = (fin || interim).trim();
+    clearTimeout(quiet);
+    const text = (fin + interim).trim();
     if (rec === r) rec = null;
     setMic(who, false); liveWho = null; liveText = ''; render();
     if (text) handle(who, text);
@@ -361,7 +424,7 @@ function listen(who) {
 }
 
 /* ---------- 설정 ---------- */
-const F = {sKey: 'key', sMode: 'mode', sMe: 'me', sOther: 'other', sVoiceVi: 'voiceVi', sVoiceKo: 'voiceKo', sModel: 'model', sTts: 'tts', sDelay: 'delay'};
+const F = {sKey: 'key', sMode: 'mode', sMe: 'me', sOther: 'other', sVoiceVi: 'voiceVi', sVoiceKo: 'voiceKo', sModel: 'model', sTts: 'tts', sDelay: 'delay', sEnd: 'endMs'};
 function openSettings() {
   for (const id in F) $('#' + id).value = S[F[id]];
   $('#sSwap').checked = !!S.swap; $('#sFlip').checked = !!S.flip; $('#sCtx').checked = !!S.ctx;
@@ -369,7 +432,7 @@ function openSettings() {
   $('#dlg').showModal();
 }
 function readSettings() {
-  for (const id in F) { const v = $('#' + id).value.trim(); S[F[id]] = id === 'sDelay' ? Math.max(0, +v || 0) : (v || DEF[F[id]]); }
+  for (const id in F) { const v = $('#' + id).value.trim(); S[F[id]] = (id === 'sDelay' || id === 'sEnd') ? Math.max(0, +(v === '' ? DEF[F[id]] : v) || 0) : (v || DEF[F[id]]); }
   if (!$('#sKey').value.trim()) S.key = '';
   S.swap = $('#sSwap').checked; S.flip = $('#sFlip').checked; S.ctx = $('#sCtx').checked;
   for (const t of turns) t.buf = null;
